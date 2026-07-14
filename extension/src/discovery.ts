@@ -1,13 +1,14 @@
 /**
- * Discovery-file-based service discovery for hook forwarding.
+ * Discovery-file-based service discovery for hook/plugin forwarding.
  *
- * Each VS Code instance writes a discovery file containing its hook server
- * port and PID. The hook forwarding script reads these at invocation time
- * to find live instances — no port numbers in settings.json, no races.
+ * Each VS Code instance writes discovery files containing its hook server
+ * port and PID. Claude Code's hook script and the OpenCode plugin read these
+ * at invocation time to find live instances — no port numbers in settings.
  *
- * Discovery dir: ~/.claude/agent-flow/
+ * Preferred discovery dir:  ~/.agent-flow/
+ * Legacy discovery dir:     ~/.claude/agent-flow/  (Claude hook compatibility)
  * Discovery file: {workspace-hash}-{pid}.json
- * Hook script:   ~/.claude/agent-flow/hook.js
+ * Claude hook script: ~/.claude/agent-flow/hook.js  (and mirrored under ~/.agent-flow/)
  */
 
 import * as fs from 'fs'
@@ -19,14 +20,24 @@ import { createLogger } from './logger'
 
 const log = createLogger('Discovery')
 
-const DISCOVERY_DIR = path.join(os.homedir(), '.claude', 'agent-flow')
-const HOOK_SCRIPT_PATH = path.join(DISCOVERY_DIR, 'hook.js')
-const WORKSPACES_MANIFEST_PATH = path.join(DISCOVERY_DIR, 'workspaces.json')
+/** Vendor-neutral discovery home (OpenCode + future runtimes). */
+export const SHARED_DISCOVERY_DIR = path.join(os.homedir(), '.agent-flow')
+/** Legacy Claude-scoped discovery home (kept for existing installs). */
+export const LEGACY_DISCOVERY_DIR = path.join(os.homedir(), '.claude', 'agent-flow')
+
+/** Preferred first — both Claude hook.js and OpenCode plugin search in this order. */
+export const SHARED_DISCOVERY_DIRS = [SHARED_DISCOVERY_DIR, LEGACY_DISCOVERY_DIR]
+
+const HOOK_SCRIPT_NAME = 'hook.js'
+const WORKSPACES_MANIFEST_NAME = 'workspaces.json'
 
 /** Identifier substring used to detect our command hooks in settings.json */
 export const HOOK_COMMAND_MARKER = 'agent-flow/hook.js'
 
-export function getHookCommand(): string { return `node "${HOOK_SCRIPT_PATH}"` }
+export function getHookCommand(): string {
+  // Prefer shared path; Claude Code just needs a stable node command.
+  return `node "${path.join(SHARED_DISCOVERY_DIR, HOOK_SCRIPT_NAME)}"`
+}
 
 export function hashWorkspace(workspace: string): string {
   return crypto.createHash('sha256').update(path.resolve(workspace)).digest('hex').slice(0, WORKSPACE_HASH_LENGTH)
@@ -35,24 +46,30 @@ export function hashWorkspace(workspace: string): string {
 // ─── Discovery Files ──────────────────────────────────────────────────────────
 
 export function writeDiscoveryFile(port: number, workspace: string): void {
-  ensureDir()
-  const hash = hashWorkspace(workspace)
-  const filePath = path.join(DISCOVERY_DIR, `${hash}-${process.pid}.json`)
-  fs.writeFileSync(filePath, JSON.stringify({
+  const payload = JSON.stringify({
     port,
     pid: process.pid,
     workspace: path.resolve(workspace),
-  }, null, 2) + '\n')
-  log.info(`Wrote ${filePath}`)
+  }, null, 2) + '\n'
+  const hash = hashWorkspace(workspace)
+
+  for (const dir of SHARED_DISCOVERY_DIRS) {
+    ensureDir(dir)
+    const filePath = path.join(dir, `${hash}-${process.pid}.json`)
+    fs.writeFileSync(filePath, payload)
+    log.info(`Wrote ${filePath}`)
+  }
 }
 
 export function removeDiscoveryFile(workspace: string): void {
   const hash = hashWorkspace(workspace)
-  const filePath = path.join(DISCOVERY_DIR, `${hash}-${process.pid}.json`)
-  try {
-    fs.unlinkSync(filePath)
-    log.info(`Removed ${filePath}`)
-  } catch { /* expected if file was already removed */ }
+  for (const dir of SHARED_DISCOVERY_DIRS) {
+    const filePath = path.join(dir, `${hash}-${process.pid}.json`)
+    try {
+      fs.unlinkSync(filePath)
+      log.info(`Removed ${filePath}`)
+    } catch { /* expected if file was already removed */ }
+  }
 }
 
 // ─── Workspace Manifest ──────────────────────────────────────────────────────
@@ -61,18 +78,21 @@ export function removeDiscoveryFile(workspace: string): void {
 // to find all project-level settings files that need cleaning.
 
 export function addWorkspaceToManifest(workspace: string): void {
-  ensureDir()
   const resolved = path.resolve(workspace)
-  const workspaces = readManifest()
-  if (workspaces.includes(resolved)) { return }
-  workspaces.push(resolved)
-  fs.writeFileSync(WORKSPACES_MANIFEST_PATH, JSON.stringify(workspaces, null, 2) + '\n')
+  for (const dir of SHARED_DISCOVERY_DIRS) {
+    ensureDir(dir)
+    const manifestPath = path.join(dir, WORKSPACES_MANIFEST_NAME)
+    const workspaces = readManifest(manifestPath)
+    if (workspaces.includes(resolved)) { continue }
+    workspaces.push(resolved)
+    fs.writeFileSync(manifestPath, JSON.stringify(workspaces, null, 2) + '\n')
+  }
 }
 
-function readManifest(): string[] {
+function readManifest(manifestPath: string): string[] {
   try {
-    if (!fs.existsSync(WORKSPACES_MANIFEST_PATH)) { return [] }
-    const data = JSON.parse(fs.readFileSync(WORKSPACES_MANIFEST_PATH, 'utf-8'))
+    if (!fs.existsSync(manifestPath)) { return [] }
+    const data = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'))
     return Array.isArray(data) ? data : []
   } catch (err) {
     log.debug('Failed to read workspaces manifest:', err)
@@ -83,38 +103,40 @@ function readManifest(): string[] {
 // ─── Hook Script ──────────────────────────────────────────────────────────────
 
 export function ensureHookScript(): void {
-  ensureDir()
   const script = getHookScriptContent()
-  try {
-    if (fs.existsSync(HOOK_SCRIPT_PATH) && fs.readFileSync(HOOK_SCRIPT_PATH, 'utf8') === script) {
-      return // already up to date
-    }
-  } catch { /* failed to read existing script — rewrite it */ }
-  // Atomic write: write to temp file then rename, so a concurrent
-  // `node hook.js` never reads a truncated/empty file during updates.
-  const tmpPath = HOOK_SCRIPT_PATH + `.${process.pid}.tmp`
-  fs.writeFileSync(tmpPath, script, { mode: 0o755 })
-  fs.renameSync(tmpPath, HOOK_SCRIPT_PATH)
-  log.info(`Installed hook script → ${HOOK_SCRIPT_PATH}`)
+  for (const dir of SHARED_DISCOVERY_DIRS) {
+    ensureDir(dir)
+    const hookPath = path.join(dir, HOOK_SCRIPT_NAME)
+    try {
+      if (fs.existsSync(hookPath) && fs.readFileSync(hookPath, 'utf8') === script) {
+        continue
+      }
+    } catch { /* rewrite */ }
+    const tmpPath = hookPath + `.${process.pid}.tmp`
+    fs.writeFileSync(tmpPath, script, { mode: 0o755 })
+    fs.renameSync(tmpPath, hookPath)
+    log.info(`Installed hook script → ${hookPath}`)
+  }
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-function ensureDir(): void {
-  if (!fs.existsSync(DISCOVERY_DIR)) {
-    fs.mkdirSync(DISCOVERY_DIR, { recursive: true })
+function ensureDir(dir: string): void {
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true })
   }
 }
 
 function getHookScriptContent(): string {
   return `#!/usr/bin/env node
-// Agent Flow hook forwarder v2 — installed by the Agent Flow VS Code extension.
-// Claude Code invokes this as a command hook. It reads a discovery directory to
+// Agent Flow hook forwarder v3 — installed by the Agent Flow VS Code extension.
+// Claude Code invokes this as a command hook. It reads discovery directories to
 // find live extension instances, checks their PIDs, and forwards the event via
 // HTTP POST. Dead instances are cleaned up automatically.
 //
-// Discovery dir: ~/.claude/agent-flow/
-// Discovery file: {workspace-hash}-{pid}.json  →  { port, pid, workspace }
+// Discovery (preferred first):
+//   ~/.agent-flow/{workspace-hash}-{pid}.json
+//   ~/.claude/agent-flow/{workspace-hash}-{pid}.json
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -127,7 +149,10 @@ const os = require('os');
 // (stdin stall, HTTP hang, unexpected blocking) from blocking Claude Code.
 setTimeout(() => process.exit(0), ${HOOK_TIMEOUT_S * 1000 - HOOK_SAFETY_MARGIN_MS});
 
-const DIR = path.join(os.homedir(), '.claude', 'agent-flow');
+const DIRS = [
+  path.join(os.homedir(), '.agent-flow'),
+  path.join(os.homedir(), '.claude', 'agent-flow'),
+];
 
 let input = '';
 process.stdin.setEncoding('utf8');
@@ -139,20 +164,28 @@ process.stdin.on('end', () => {
 
   const hash = crypto.createHash('sha256').update(path.resolve(cwd)).digest('hex').slice(0, ${WORKSPACE_HASH_LENGTH});
 
-  let files;
-  try {
-    files = fs.readdirSync(DIR).filter(f => f.startsWith(hash + '-') && f.endsWith('.json'));
-  } catch { process.exit(0); }
+  const files = [];
+  const seen = new Set();
+  for (const DIR of DIRS) {
+    try {
+      for (const f of fs.readdirSync(DIR)) {
+        if (f.startsWith(hash + '-') && f.endsWith('.json') && !seen.has(f)) {
+          seen.add(f);
+          files.push(path.join(DIR, f));
+        }
+      }
+    } catch {}
+  }
   if (!files.length) process.exit(0);
 
   let pending = 0;
   for (const file of files) {
     let d;
-    try { d = JSON.parse(fs.readFileSync(path.join(DIR, file), 'utf8')); } catch { continue; }
+    try { d = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { continue; }
 
     // Check PID is alive
     try { process.kill(d.pid, 0); } catch {
-      try { fs.unlinkSync(path.join(DIR, file)); } catch {}
+      try { fs.unlinkSync(file); } catch {}
       continue;
     }
 

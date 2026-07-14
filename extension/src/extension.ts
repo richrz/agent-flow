@@ -13,9 +13,14 @@ import {
   configureClaudeHooks, migrateHttpHooks,
 } from './hooks-config'
 import {
+  promptOpenCodeSetupIfNeeded,
+  configureOpenCodePlugin,
+} from './opencode-config'
+import {
   writeDiscoveryFile, removeDiscoveryFile,
   ensureHookScript,
 } from './discovery'
+import { ensureOpenCodePlugin, isOpenCodePluginInstalled } from './opencode-plugin'
 import { createLogger } from './logger'
 
 const log = createLogger('Extension')
@@ -63,6 +68,10 @@ export async function activate(context: vscode.ExtensionContext) {
       ensureHookScript()
       writeDiscoveryFile(hookPort, workspace)
       migrateHttpHooks()
+      // Keep OpenCode plugin in sync when already installed
+      if (isOpenCodePluginInstalled()) {
+        ensureOpenCodePlugin()
+      }
     }
 
     // Wire hook events to the webview — but only when session watcher isn't active
@@ -161,6 +170,7 @@ export async function activate(context: vscode.ExtensionContext) {
       const panel = VisualizerPanel.create(context.extensionUri, vscode.ViewColumn.One)
       wirePanel(panel)
       promptHookSetupIfNeeded(context)
+      promptOpenCodeSetupIfNeeded()
     }),
   )
 
@@ -169,6 +179,7 @@ export async function activate(context: vscode.ExtensionContext) {
       const panel = VisualizerPanel.create(context.extensionUri, vscode.ViewColumn.Beside)
       wirePanel(panel)
       promptHookSetupIfNeeded(context)
+      promptOpenCodeSetupIfNeeded()
     }),
   )
 
@@ -177,6 +188,7 @@ export async function activate(context: vscode.ExtensionContext) {
       const choice = await vscode.window.showQuickPick(
         [
           { label: '$(radio-tower) Claude Code Hooks', description: 'Auto-configure hooks for live streaming', value: 'hooks' },
+          { label: '$(rocket) OpenCode Plugin', description: 'Install OpenCode plugin for live streaming', value: 'opencode' },
           { label: '$(file) Watch JSONL File', description: 'Watch a file for agent events', value: 'jsonl' },
           { label: '$(play) Mock Data', description: 'Use built-in demo scenario', value: 'mock' },
         ],
@@ -187,6 +199,8 @@ export async function activate(context: vscode.ExtensionContext) {
 
       if (choice.value === 'hooks') {
         await configureClaudeHooks()
+      } else if (choice.value === 'opencode') {
+        await configureOpenCodePlugin()
       } else if (choice.value === 'jsonl') {
         const fileUri = await vscode.window.showOpenDialog({
           canSelectFiles: true,
@@ -211,6 +225,12 @@ export async function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.commands.registerCommand('agentVisualizer.configureHooks', async () => {
       await configureClaudeHooks()
+    }),
+  )
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('agentVisualizer.configureOpenCode', async () => {
+      await configureOpenCodePlugin()
     }),
   )
 

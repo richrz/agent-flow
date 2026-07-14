@@ -2,7 +2,7 @@ import * as http from 'http'
 import * as vscode from 'vscode'
 import { AgentEvent, emitSubagentSpawn } from './protocol'
 import {
-  ORCHESTRATOR_NAME, PREVIEW_MAX, RESULT_MAX,
+  ORCHESTRATOR_NAME, PREVIEW_MAX, RESULT_MAX, MESSAGE_MAX,
   SESSION_ID_DISPLAY, FAILED_RESULT_MAX, HOOK_MAX_BODY_SIZE,
   SUBAGENT_ID_SUFFIX_LENGTH, HOOK_SERVER_HOST, HOOK_SERVER_NOT_STARTED,
   generateSubagentFallbackName,
@@ -29,6 +29,7 @@ interface HookPayload {
   transcript_path?: string
   cwd?: string
   hook_event_name: string
+  source?: string
   // PreToolUse / PostToolUse
   tool_name?: string
   tool_input?: Record<string, unknown>
@@ -42,6 +43,8 @@ interface HookPayload {
   notification_type?: string
   message?: string
   title?: string
+  // UserPromptSubmit
+  prompt?: string
   // Generic
   [key: string]: unknown
 }
@@ -158,6 +161,9 @@ export class HookServer implements vscode.Disposable {
         break
       case 'Notification':
         this.handleNotification(payload)
+        break
+      case 'UserPromptSubmit':
+        this.handleUserPrompt(payload)
         break
       case 'Stop':
         this.handleStop(payload)
@@ -281,9 +287,28 @@ export class HookServer implements vscode.Disposable {
       time: this.elapsedSeconds(payload.session_id),
       type: 'permission_requested',
       payload: {
-        agent: ORCHESTRATOR_NAME,
+        agent: this.resolveAgentName(payload),
         message: payload.message || 'Permission needed',
         title: payload.title || 'Permission needed',
+      },
+    }, payload.session_id)
+  }
+
+  private handleUserPrompt(payload: HookPayload): void {
+    const content = typeof payload.prompt === 'string' ? payload.prompt : ''
+    if (!content.trim()) return
+
+    if (!this.sessionStartTimes.has(payload.session_id)) {
+      this.handleSessionStart(payload)
+    }
+
+    this.emit({
+      time: this.elapsedSeconds(payload.session_id),
+      type: 'message',
+      payload: {
+        agent: this.resolveAgentName(payload),
+        role: 'user',
+        content: content.slice(0, MESSAGE_MAX),
       },
     }, payload.session_id)
   }
@@ -307,9 +332,15 @@ export class HookServer implements vscode.Disposable {
   // ─── Helpers ─────────────────────────────────────────────────────────────
 
   private resolveAgentName(payload: HookPayload): string {
-    // If this event has an agent_id, use it. Otherwise default to orchestrator.
-    if (payload.agent_id && this.agentNames.has(payload.agent_id)) {
-      return this.agentNames.get(payload.agent_id)!
+    // If this event has an agent_id, use the cached friendly name (or register one).
+    if (payload.agent_id) {
+      const existing = this.agentNames.get(payload.agent_id)
+      if (existing) return existing
+      const childName = payload.agent_type
+        ? `${String(payload.agent_type).slice(0, 24)}-${payload.agent_id.slice(-SUBAGENT_ID_SUFFIX_LENGTH)}`
+        : generateSubagentFallbackName(payload.agent_id, this.agentNames.size + 1)
+      this.agentNames.set(payload.agent_id, childName)
+      return childName
     }
     return ORCHESTRATOR_NAME
   }

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0
+
+- First-class OpenCode support via official OpenCode plugin hooks
+- Shared discovery directory (`~/.agent-flow/`) with legacy dual-write for Claude hooks
+- Command: **Configure OpenCode Plugin**
+- Tool summarizer accepts OpenCode tool names/args (`read`/`filePath`, etc.)
+- Hook server handles `UserPromptSubmit` for user message events
+
 ## 0.4.7
 
 - Fix: reset button in review mode no longer breaks the extension
