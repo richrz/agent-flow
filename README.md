@@ -1,6 +1,6 @@
 # Agent Flow
 
-Real-time visualization of Claude Code agent orchestration. Watch your agents think, branch, and coordinate as they work. [Demo video here](https://www.youtube.com/watch?v=Ud6eDrFN-TA). 
+Real-time visualization of Claude Code and OpenCode agent orchestration. Watch your agents think, branch, and coordinate as they work. [Demo video here](https://www.youtube.com/watch?v=Ud6eDrFN-TA).
 
 ![Agent Flow visualization](https://res.cloudinary.com/dxlvclh9c/image/upload/v1773924941/screenshot_e7yox3.png)
 
@@ -8,18 +8,18 @@ Real-time visualization of Claude Code agent orchestration. Watch your agents th
 
 I built Agent Flow while developing [CraftMyGame](https://craftmygame.com), a game creation platform driven by AI agents. Debugging agent behavior was painful, so we made it visual. Now we're sharing it.
 
-Claude Code is powerful, but its execution is a black box — you see the final result, not the journey. Agent Flow makes the invisible visible:
+Agent runtimes are powerful, but their execution is a black box — you see the final result, not the journey. Agent Flow makes the invisible visible:
 
-- **Understand agent behavior** — See how Claude breaks down problems, which tools it reaches for, and how subagents coordinate
+- **Understand agent behavior** — See how agents break down problems, which tools they reach for, and how subagents coordinate
 - **Debug tool call chains** — When something goes wrong, trace the exact sequence of decisions and tool calls that led there
 - **See where time is spent** — Identify slow tool calls, unnecessary branching, or redundant work at a glance
-- **Learn by watching** — Build intuition for how to write better prompts by observing how Claude interprets and executes them
+- **Learn by watching** — Build intuition for better prompts by observing how agents interpret and execute them
 
 ## Features
 
 - **Live agent visualization**: Watch agent execution as an interactive node graph with real-time tool calls, branching, and return flows
-- **Auto-detect Claude Code sessions**: Automatically discovers active Claude Code sessions in your workspace and streams events
-- **Claude Code hooks**: Lightweight HTTP hook server receives events directly from Claude Code for zero-latency streaming
+- **Claude Code support**: Auto-detect sessions + Claude Code hooks for zero-latency streaming
+- **OpenCode support**: Official OpenCode plugin streams session/tool/subagent events through the same live path
 - **Multi-session support**: Track multiple concurrent agent sessions with tabs
 - **Interactive canvas**: Pan, zoom, click agents and tool calls to inspect details
 - **Timeline & transcript panels**: Review the full execution timeline, file attention heatmap, and message transcript
@@ -29,13 +29,23 @@ Claude Code is powerful, but its execution is a black box — you see the final 
 
 1. Install the extension
 2. Open the Command Palette (`Cmd+Shift+P`) and run **Agent Flow: Open Agent Flow**
-3. Start a Claude Code session in your workspace — Agent Flow will auto-detect it
+3. Start a Claude Code or OpenCode session in your workspace — Agent Flow will stream events once hooks/plugin are configured
 
 ### Claude Code Hooks
 
 Agent Flow automatically configures Claude Code hooks the first time you open the panel. These forward events from Claude Code to Agent Flow for zero-latency streaming.
 
 To manually reconfigure hooks, run **Agent Flow: Configure Claude Code Hooks** from the Command Palette.
+
+### OpenCode Plugin
+
+OpenCode is supported via its official plugin API (not by scraping session databases).
+
+1. Run **Agent Flow: Configure OpenCode Plugin** (or choose OpenCode in **Connect to Running Agent**)
+2. Restart OpenCode / start a new session
+3. Agent Flow receives live tool calls, child-session subagents, permissions, and prompts
+
+The plugin is installed to `~/.config/opencode/plugins/agent-flow.js` and discovers the extension through `~/.agent-flow/` (with legacy fallback to `~/.claude/agent-flow/`).
 
 ### JSONL Event Log
 
@@ -52,6 +62,7 @@ You can also point Agent Flow at a JSONL event log file:
 | `Agent Flow: Open Agent Flow to Side` | Open in a side editor column |
 | `Agent Flow: Connect to Running Agent` | Manually connect to an agent session |
 | `Agent Flow: Configure Claude Code Hooks` | Set up Claude Code hooks for live streaming |
+| `Agent Flow: Configure OpenCode Plugin` | Install the OpenCode plugin for live streaming |
 
 ## Keyboard Shortcut
 
@@ -70,7 +81,8 @@ You can also point Agent Flow at a JSONL event log file:
 ## Requirements
 
 - VS Code 1.85 or later
-- For auto-detection: Claude Code CLI with active sessions
+- For Claude Code: Claude Code CLI with active sessions
+- For OpenCode: OpenCode CLI; configure the Agent Flow plugin once
 
 ## Author
 

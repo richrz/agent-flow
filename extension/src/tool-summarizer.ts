@@ -16,18 +16,37 @@ function tailPath(filePath: string, segments = 2): string {
   return String(filePath).split('/').slice(-segments).join('/')
 }
 
+/** Accept Claude PascalCase and OpenCode lowercase tool ids. */
+function canonicalToolName(toolName: string): string {
+  if (!toolName) return ''
+  if (/^[A-Z]/.test(toolName)) return toolName
+  const lower = toolName.toLowerCase()
+  const map: Record<string, string> = {
+    read: 'Read', edit: 'Edit', write: 'Write', bash: 'Bash',
+    grep: 'Grep', glob: 'Glob', webfetch: 'WebFetch', websearch: 'WebSearch',
+    task: 'Task', agent: 'Agent', todowrite: 'TodoWrite', todo: 'TodoWrite',
+    skill: 'Skill', question: 'AskUserQuestion',
+  }
+  return map[lower] || toolName
+}
+
+/** File path from Claude (file_path) or OpenCode (filePath) args. */
+function toolFilePath(input: Record<string, unknown>): string {
+  return String(input.file_path || input.filePath || input.path || '')
+}
+
 /** Summarize tool input into a short human-readable string */
 export function summarizeInput(toolName: string, input?: Record<string, unknown>): string {
   if (!input) { return '' }
-  switch (toolName) {
+  switch (canonicalToolName(toolName)) {
     case 'Bash':
       return String(input.command || '').slice(0, ARGS_MAX)
     case 'Read':
-      return tailPath(String(input.file_path || input.path || ''))
+      return tailPath(toolFilePath(input))
     case 'Edit':
-      return tailPath(String(input.file_path || '')) + ' — edit'
+      return tailPath(toolFilePath(input)) + ' — edit'
     case 'Write':
-      return tailPath(String(input.file_path || '')) + ' — write'
+      return tailPath(toolFilePath(input)) + ' — write'
     case 'Glob':
       return String(input.pattern || '')
     case 'Grep':
@@ -93,18 +112,18 @@ export function summarizeResult(content: unknown): string {
 export function extractInputData(toolName: string, input: Record<string, unknown>): Record<string, unknown> | undefined {
   if (!input) { return undefined }
   try {
-    switch (toolName) {
+    switch (canonicalToolName(toolName)) {
       case 'Edit':
         return {
-          file_path: String(input.file_path || ''),
-          old_string: String(input.old_string || '').slice(0, EDIT_CONTENT_MAX),
-          new_string: String(input.new_string || '').slice(0, EDIT_CONTENT_MAX),
+          file_path: toolFilePath(input),
+          old_string: String(input.old_string || input.oldString || '').slice(0, EDIT_CONTENT_MAX),
+          new_string: String(input.new_string || input.newString || '').slice(0, EDIT_CONTENT_MAX),
         }
       case 'TodoWrite':
         return { todos: input.todos }
       case 'Write':
         return {
-          file_path: String(input.file_path || ''),
+          file_path: toolFilePath(input),
           content: String(input.content || '').slice(0, EDIT_CONTENT_MAX),
         }
       case 'Bash':
@@ -114,7 +133,7 @@ export function extractInputData(toolName: string, input: Record<string, unknown
         }
       case 'Read':
         return {
-          file_path: String(input.file_path || input.path || ''),
+          file_path: toolFilePath(input),
           offset: typeof input.offset === 'number' ? input.offset : undefined,
           limit: typeof input.limit === 'number' ? input.limit : undefined,
         }
@@ -158,8 +177,8 @@ export function extractInputData(toolName: string, input: Record<string, unknown
 /** Extract file path from tool input */
 export function extractFilePath(input?: Record<string, unknown>): string | undefined {
   if (!input) { return undefined }
-  const raw = input.file_path || input.path
-  return typeof raw === 'string' ? raw : undefined
+  const raw = input.file_path || input.filePath || input.path
+  return typeof raw === 'string' && raw.length > 0 ? raw : undefined
 }
 
 /** Build a discovery object for file-related tools, or undefined if not applicable */
@@ -168,11 +187,12 @@ export function buildDiscovery(
   filePath: string | undefined,
   result: string,
 ): Record<string, string> | undefined {
-  if (!(FILE_TOOLS as readonly string[]).includes(toolName) || !filePath) {
+  const name = canonicalToolName(toolName)
+  if (!(FILE_TOOLS as readonly string[]).includes(name) || !filePath) {
     return undefined
   }
   return {
-    type: (PATTERN_TOOLS as readonly string[]).includes(toolName) ? 'pattern' : 'file',
+    type: (PATTERN_TOOLS as readonly string[]).includes(name) ? 'pattern' : 'file',
     label: filePath.length > DISCOVERY_LABEL_MAX ? '...' + filePath.slice(-DISCOVERY_LABEL_TAIL) : filePath,
     content: result.slice(0, DISCOVERY_CONTENT_MAX),
   }
